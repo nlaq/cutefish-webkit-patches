@@ -1,0 +1,32 @@
+--- a/Source/WebKit/UIProcess/API/C/WKPreferences.cpp
++++ b/Source/WebKit/UIProcess/API/C/WKPreferences.cpp
+@@ -1090,6 +1090,16 @@
+     return protect(toImpl(preferencesRef))->useGiantTiles();
+ }
+ 
++void WKPreferencesSetWebGLEnabled(WKPreferencesRef preferencesRef, bool enabled)
++{
++    protect(toImpl(preferencesRef))->setWebGLEnabled(enabled);
++}
++
++bool WKPreferencesGetWebGLEnabled(WKPreferencesRef preferencesRef)
++{
++    return protect(toImpl(preferencesRef))->webGLEnabled();
++}
++
+ void WKPreferencesSetMediaDevicesEnabled(WKPreferencesRef preferencesRef, bool enabled)
+ {
+     protect(toImpl(preferencesRef))->setMediaDevicesEnabled(enabled);
+--- a/Source/WebKit/UIProcess/API/C/WKPreferencesRef.h
++++ b/Source/WebKit/UIProcess/API/C/WKPreferencesRef.h
+@@ -224,6 +224,10 @@
+ WK_EXPORT bool WKPreferencesGetAsynchronousSpellCheckingEnabled(WKPreferencesRef preferencesRef);
+ 
+ // Defaults to false
++// Cutefish: engine-level switch for WebGL (strict windows turn it off).
++WK_EXPORT void WKPreferencesSetWebGLEnabled(WKPreferencesRef preferencesRef, bool enabled);
++WK_EXPORT bool WKPreferencesGetWebGLEnabled(WKPreferencesRef preferencesRef);
++
+ WK_EXPORT void WKPreferencesSetMediaDevicesEnabled(WKPreferencesRef preferencesRef, bool enabled);
+ WK_EXPORT bool WKPreferencesGetMediaDevicesEnabled(WKPreferencesRef preferencesRef);
+ 

@@ -1,0 +1,29 @@
+--- a/Source/WebCore/SourcesCutefish.txt
++++ b/Source/WebCore/SourcesCutefish.txt
+@@ -37,6 +37,8 @@
+ platform/graphics/DMABufBuffer.cpp
+ platform/graphics/PlatformDisplay.cpp @no-unify
+ 
++platform/graphics/angle/PlatformDisplayANGLE.cpp @no-unify
++
+ platform/graphics/egl/GLContext.cpp @no-unify
+ platform/graphics/egl/GLContextWrapper.cpp @no-unify
+ platform/graphics/egl/GLDisplay.cpp @no-unify
+@@ -48,6 +50,7 @@
+ 
+ platform/graphics/gbm/DRMDeviceManager.cpp
+ platform/graphics/gbm/GBMDevice.cpp
++platform/graphics/gbm/GraphicsContextGLTextureMapperGBM.cpp @no-unify
+ platform/graphics/gbm/MemoryMappedGPUBuffer.cpp
+ platform/graphics/gbm/PlatformDisplayGBM.cpp @no-unify
+ platform/graphics/gbm/VivanteSuperTiledTexture.cpp
+--- a/Source/WebCore/PlatformCutefish.cmake
++++ b/Source/WebCore/PlatformCutefish.cmake
+@@ -14,6 +14,7 @@
+     "${WEBCORE_DIR}/crypto/openssl"
+     "${WEBCORE_DIR}/platform/generic"
+     "${WEBCORE_DIR}/platform/glib"
++    "${WEBCORE_DIR}/platform/graphics/angle"
+     "${WEBCORE_DIR}/platform/graphics/egl"
+     "${WEBCORE_DIR}/platform/graphics/epoxy"
+     "${WEBCORE_DIR}/platform/graphics/gbm"

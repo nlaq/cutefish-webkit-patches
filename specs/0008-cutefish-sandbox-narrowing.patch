@@ -1,0 +1,129 @@
+diff --git a/Source/WebKit/UIProcess/Launcher/glib/BubblewrapLauncher.cpp b/Source/WebKit/UIProcess/Launcher/glib/BubblewrapLauncher.cpp
+index 87339e85..54ff3b47 100644
+--- a/Source/WebKit/UIProcess/Launcher/glib/BubblewrapLauncher.cpp
++++ b/Source/WebKit/UIProcess/Launcher/glib/BubblewrapLauncher.cpp
+@@ -295,6 +295,18 @@ static void bindWayland(Vector<CString>& args)
+ }
+ #endif
+ 
++#if PLATFORM(CUTEFISH)
++// Cutefish narrows what the web process can reach (no raw sound devices, only
++// GPU render nodes, no /sys/block). CUTEFISH_SANDBOX_COMPAT=1 puts the stock
++// mounts back, for diagnosing a device that stops working; it never touches
++// the debug-permissions switch.
++static bool cutefishSandboxCompat()
++{
++    static const bool compat = !g_strcmp0(g_getenv("CUTEFISH_SANDBOX_COMPAT"), "1");
++    return compat;
++}
++#endif
++
+ static void bindPulse(Vector<CString>& args)
+ {
+     // FIXME: The server can be defined in config files we'd have to parse.
+@@ -328,8 +340,13 @@ static void bindPulse(Vector<CString>& args)
+     // Pulseaudio service ran as system daemon, allows multi-user setups
+     bindIfExists(args, "/run/pulse", BindFlags::ReadWrite);
+ 
+-    // This is the ultimate fallback to raw ALSA
+-    bindIfExists(args, "/dev/snd", BindFlags::Device);
++    // This is the ultimate fallback to raw ALSA. Cutefish: never, raw ALSA
++    // would let the web process record from the microphone without a prompt;
++    // playback goes through the Pulse/PipeWire socket bound above.
++#if PLATFORM(CUTEFISH)
++    if (cutefishSandboxCompat())
++#endif
++        bindIfExists(args, "/dev/snd", BindFlags::Device);
+ }
+ 
+ static void bindSndio(Vector<CString>& args)
+@@ -481,10 +498,37 @@ static void bindGStreamerData(Vector<CString>& args)
+     args.appendList({ "--dev-bind-try", "/dev/udmabuf", "/dev/udmabuf" });
+ }
+ 
++#if PLATFORM(CUTEFISH)
++// Rendering needs the GPU render nodes only; the card nodes belong to the
++// display (modesetting). If a machine has no render node at all, fall back to
++// the whole directory so rendering keeps working.
++static void bindDriNodes(Vector<CString>& args)
++{
++    bool boundRenderNode = false;
++    for (const String& fileName : FileSystem::listDirectory("/dev/dri"_s)) {
++        if (!StringView(fileName).startsWith("renderD"_s))
++            continue;
++        CString path = FileSystem::pathByAppendingComponent("/dev/dri"_s, fileName).utf8();
++        args.appendList<CString>({ "--dev-bind-try", path, path });
++        boundRenderNode = true;
++    }
++    if (!boundRenderNode)
++        args.appendList({ "--dev-bind-try", "/dev/dri", "/dev/dri" });
++}
++#endif
++
+ static void bindOpenGL(Vector<CString>& args)
+ {
++#if PLATFORM(CUTEFISH)
++    if (cutefishSandboxCompat())
++        args.appendList({ "--dev-bind-try", "/dev/dri", "/dev/dri" });
++    else
++        bindDriNodes(args);
++#endif
+     args.appendList({
++#if !PLATFORM(CUTEFISH)
+         "--dev-bind-try", "/dev/dri", "/dev/dri",
++#endif
+         // Mali
+         "--dev-bind-try", "/dev/mali", "/dev/mali",
+         "--dev-bind-try", "/dev/mali0", "/dev/mali0",
+@@ -498,7 +542,7 @@ static void bindOpenGL(Vector<CString>& args)
+         "--dev-bind-try", "/dev/ion", "/dev/ion",
+         // WSL2 (Mesa d3d12)
+         "--dev-bind-try", "/dev/dxg", "/dev/dxg",
+-#if PLATFORM(WPE)
++#if PLATFORM(WPE) && !PLATFORM(CUTEFISH)
+         "--dev-bind-try", "/dev/fb0", "/dev/fb0",
+         "--dev-bind-try", "/dev/fb1", "/dev/fb1",
+ #endif
+@@ -608,6 +652,12 @@ static void bindV4l(Vector<CString>& args)
+ 
+ static bool enableDebugPermissions()
+ {
++#if PLATFORM(CUTEFISH)
++    // Cutefish: the environment variable is not honoured. Debug permissions
++    // (host /bin and /usr/bin, no PID namespace, gdbserver, rr) must not be
++    // switchable from the environment of a production browser.
++    return false;
++#else
+     static int enabled = -1;
+ 
+     if (enabled == -1) {
+@@ -616,6 +666,7 @@ static bool enableDebugPermissions()
+     }
+ 
+     return enabled;
++#endif
+ }
+ 
+ // Translate a libseccomp error code into an error message. libseccomp
+@@ -901,7 +952,9 @@ GRefPtr<GSubprocess> bubblewrapSpawn(GSubprocessLauncher* launcher, const Proces
+         "--setenv", "XDG_RUNTIME_DIR", runDir,
+         "--symlink", "../run", "/var/run",
+         "--symlink", "../tmp", "/var/tmp",
++#if !PLATFORM(CUTEFISH)
+         "--ro-bind", "/sys/block", "/sys/block",
++#endif
+         "--ro-bind", "/sys/bus", "/sys/bus",
+         "--ro-bind", "/sys/class", "/sys/class",
+         "--ro-bind", "/sys/dev", "/sys/dev",
+@@ -933,6 +986,11 @@ GRefPtr<GSubprocess> bubblewrapSpawn(GSubprocessLauncher* launcher, const Proces
+         "--ro-bind-try", PKGLIBEXECDIR, PKGLIBEXECDIR,
+     };
+ 
++#if PLATFORM(CUTEFISH)
++    if (cutefishSandboxCompat())
++        sandboxArgs.appendList({ "--ro-bind-try", "/sys/block", "/sys/block" });
++#endif
++
+     if (enableDebugPermissions()) {
+         const char* dataDir = g_get_user_data_dir();
+         GUniquePtr<char> rrOutputDir(g_build_filename(dataDir, "rr", nullptr));

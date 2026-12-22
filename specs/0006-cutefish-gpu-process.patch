@@ -1,0 +1,131 @@
+diff -ruN a/Source/WTF/Scripts/Preferences/UnifiedWebPreferences.yaml b/Source/WTF/Scripts/Preferences/UnifiedWebPreferences.yaml
+--- a/Source/WTF/Scripts/Preferences/UnifiedWebPreferences.yaml
++++ b/Source/WTF/Scripts/Preferences/UnifiedWebPreferences.yaml
+@@ -9273,6 +9273,7 @@
+     WebKit:
+       "ENABLE(GPU_PROCESS_BY_DEFAULT) && ENABLE(GPU_PROCESS_WEBGL_BY_DEFAULT)": true
+       "USE(GRAPHICS_LAYER_WC)": true
++      "PLATFORM(CUTEFISH)": true
+       default: false
+   sharedPreferenceForWebProcess: true
+ 
+diff -ruN a/Source/WebKit/GPUProcess/glib/GPUProcessGLib.cpp b/Source/WebKit/GPUProcess/glib/GPUProcessGLib.cpp
+--- a/Source/WebKit/GPUProcess/glib/GPUProcessGLib.cpp
++++ b/Source/WebKit/GPUProcess/glib/GPUProcessGLib.cpp
+@@ -26,7 +26,7 @@
+ #include "config.h"
+ #include "GPUProcess.h"
+ 
+-#if ENABLE(GPU_PROCESS) && (PLATFORM(GTK) || PLATFORM(WPE))
++#if ENABLE(GPU_PROCESS) && (PLATFORM(CUTEFISH) || PLATFORM(GTK) || PLATFORM(WPE))
+ 
+ #include "GPUConnectionToWebProcess.h"
+ #include "GPUProcessCreationParameters.h"
+@@ -98,4 +98,4 @@
+ 
+ } // namespace WebKit
+ 
+-#endif // ENABLE(GPU_PROCESS) && (PLATFORM(GTK) || PLATFORM(WPE))
++#endif // ENABLE(GPU_PROCESS) && (PLATFORM(CUTEFISH) || PLATFORM(GTK) || PLATFORM(WPE))
+diff -ruN a/Source/WebKit/GPUProcess/glib/GPUProcessMainGLib.cpp b/Source/WebKit/GPUProcess/glib/GPUProcessMainGLib.cpp
+--- a/Source/WebKit/GPUProcess/glib/GPUProcessMainGLib.cpp
++++ b/Source/WebKit/GPUProcess/glib/GPUProcessMainGLib.cpp
+@@ -26,7 +26,7 @@
+ #include "config.h"
+ #include "GPUProcessMain.h"
+ 
+-#if ENABLE(GPU_PROCESS) && (PLATFORM(GTK) || PLATFORM(WPE))
++#if ENABLE(GPU_PROCESS) && (PLATFORM(CUTEFISH) || PLATFORM(GTK) || PLATFORM(WPE))
+ #include "AuxiliaryProcessMain.h"
+ #include "GPUProcess.h"
+ #endif
+@@ -37,7 +37,7 @@
+ 
+ namespace WebKit {
+ 
+-#if ENABLE(GPU_PROCESS) && (PLATFORM(GTK) || PLATFORM(WPE))
++#if ENABLE(GPU_PROCESS) && (PLATFORM(CUTEFISH) || PLATFORM(GTK) || PLATFORM(WPE))
+ class GPUProcessMainGLib final: public AuxiliaryProcessMainBase<GPUProcess> {
+ public:
+     bool platformInitialize() override
+@@ -52,7 +52,7 @@
+ 
+ int GPUProcessMain(int argc, char** argv)
+ {
+-#if ENABLE(GPU_PROCESS) && (PLATFORM(GTK) || PLATFORM(WPE))
++#if ENABLE(GPU_PROCESS) && (PLATFORM(CUTEFISH) || PLATFORM(GTK) || PLATFORM(WPE))
+     return AuxiliaryProcessMain<GPUProcessMainGLib>(argc, argv);
+ #else
+     return 0;
+diff -ruN a/Source/WebKit/PlatformCutefish.cmake b/Source/WebKit/PlatformCutefish.cmake
+--- a/Source/WebKit/PlatformCutefish.cmake
++++ b/Source/WebKit/PlatformCutefish.cmake
+@@ -32,6 +32,15 @@
+ )
+ list(APPEND NetworkProcess_INCLUDE_DIRECTORIES ${WebKit_PRIVATE_INCLUDE_DIRECTORIES})
+ 
++if (ENABLE_GPU_PROCESS)
++    set(GPUProcess_OUTPUT_NAME CutefishGPUProcess)
++
++    list(APPEND GPUProcess_SOURCES
++        GPUProcess/EntryPoint/unix/GPUProcessMain.cpp
++    )
++    list(APPEND GPUProcess_INCLUDE_DIRECTORIES ${WebKit_PRIVATE_INCLUDE_DIRECTORIES})
++endif ()
++
+ list(APPEND WebKit_UNIFIED_SOURCE_LIST_FILES
+     "SourcesCutefish.txt"
+ )
+diff -ruN a/Source/WebKit/SourcesCutefish.txt b/Source/WebKit/SourcesCutefish.txt
+--- a/Source/WebKit/SourcesCutefish.txt
++++ b/Source/WebKit/SourcesCutefish.txt
+@@ -83,3 +83,17 @@
+ WebProcess/cutefish/WebProcessMainCutefish.cpp
+ 
+ WebProcess/glib/SystemSettingsManager.cpp
++
++// GPU process (ENABLE_GPU_PROCESS). Mirrors SourcesWPE.txt; every file is guarded by ENABLE(GPU_PROCESS).
++GPUProcess/glib/GPUProcessGLib.cpp
++GPUProcess/glib/GPUProcessMainGLib.cpp
++
++GPUProcess/graphics/RemoteGraphicsContextGLGBM.cpp @no-unify
++
++GPUProcess/media/RemoteAudioDestinationManager.cpp
++
++GPUProcess/media/gstreamer/RemoteMediaPlayerProxyGStreamer.cpp
++
++WebProcess/GPU/graphics/gbm/RemoteGraphicsContextGLProxyGBM.cpp
++
++WebProcess/GPU/media/gstreamer/VideoLayerRemoteGStreamer.cpp
+diff -ruN a/Source/WebKit/UIProcess/GPU/GPUProcessProxy.cpp b/Source/WebKit/UIProcess/GPU/GPUProcessProxy.cpp
+--- a/Source/WebKit/UIProcess/GPU/GPUProcessProxy.cpp
++++ b/Source/WebKit/UIProcess/GPU/GPUProcessProxy.cpp
+@@ -509,6 +509,10 @@
+ {
+     launchOptions.processType = ProcessLauncher::ProcessType::GPU;
+     AuxiliaryProcessProxy::getLaunchOptions(launchOptions);
++#if PLATFORM(CUTEFISH)
++    // Only the web process asks for the sandbox on its own; without this the GPU process would start unconfined.
++    launchOptions.extraInitializationData.set("enable-sandbox"_s, "true"_s);
++#endif
+ }
+ 
+ void GPUProcessProxy::connectionWillOpen(IPC::Connection&)
+diff -ruN a/Source/WebKit/UIProcess/Launcher/glib/BubblewrapLauncher.cpp b/Source/WebKit/UIProcess/Launcher/glib/BubblewrapLauncher.cpp
+--- a/Source/WebKit/UIProcess/Launcher/glib/BubblewrapLauncher.cpp
++++ b/Source/WebKit/UIProcess/Launcher/glib/BubblewrapLauncher.cpp
+@@ -979,6 +979,14 @@
+     } else {
+         // Only X11 users need this for XShm which is only the Web process.
+         sandboxArgs.append("--unshare-ipc");
++#if ENABLE(GPU_PROCESS) && PLATFORM(CUTEFISH)
++        if (launchOptions.processType == ProcessLauncher::ProcessType::GPU) {
++            // The GPU process talks to the graphics driver and decodes video, nothing else.
++            bindOpenGL(sandboxArgs);
++            bindGStreamerData(sandboxArgs);
++            bindV4l(sandboxArgs);
++        }
++#endif
+     }
+ 
+ #if ENABLE(DEVELOPER_MODE)

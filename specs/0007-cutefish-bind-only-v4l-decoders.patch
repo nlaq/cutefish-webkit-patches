@@ -1,0 +1,102 @@
+diff --git a/Source/WebKit/UIProcess/Launcher/glib/BubblewrapLauncher.cpp b/Source/WebKit/UIProcess/Launcher/glib/BubblewrapLauncher.cpp
+index c0795669..87339e85 100644
+--- a/Source/WebKit/UIProcess/Launcher/glib/BubblewrapLauncher.cpp
++++ b/Source/WebKit/UIProcess/Launcher/glib/BubblewrapLauncher.cpp
+@@ -23,6 +23,13 @@
+ #include "XDGDBusProxy.h"
+ #include <fcntl.h>
+ #include <glib.h>
++#if PLATFORM(CUTEFISH)
++#include <linux/media.h>
++#include <linux/videodev2.h>
++#include <string>
++#include <unistd.h>
++#include <vector>
++#endif
+ #include <seccomp.h>
+ #include <sys/ioctl.h>
+ #include <sys/mman.h>
+@@ -498,8 +505,83 @@ static void bindOpenGL(Vector<CString>& args)
+     });
+ }
+ 
++#if PLATFORM(CUTEFISH)
++// Cutefish: the web process only needs hardware *decoders*. The stock bindV4l()
++// mounts every video/media/subdev node, which also hands a compromised web
++// process the camera (e.g. apple-isp on Apple Silicon) without any prompt.
++// Nodes are chosen by capability, never by name:
++//  - /dev/videoN is bound only if it is a memory-to-memory device
++//    (V4L2_CAP_VIDEO_M2M[_MPLANE]); capture-only devices (cameras) are not.
++//  - /dev/mediaN is bound only if it belongs to a bound decoder (same
++//    driver + bus_info), because stateless decoders need the request API.
++//  - /dev/v4l-subdev* and /dev/v4l/ are never bound.
++// Anything that cannot be opened or queried is skipped (fail closed).
++// Set CUTEFISH_V4L2_BIND_ALL=1 to get the old bind-everything behaviour.
++static bool isDeviceNode(StringView fileName, ASCIILiteral prefix)
++{
++    return fileName.startsWith(prefix) && fileName.length() > prefix.length() && fileName.substring(prefix.length()).containsOnly<isASCIIDigit>();
++}
++
++static void bindV4lDecoders(Vector<CString>& args)
++{
++    std::vector<std::pair<std::string, std::string>> decoders; // driver, bus_info
++    Vector<String> nodes = FileSystem::listDirectory("/dev"_s);
++
++    for (const String& fileName : nodes) {
++        if (!isDeviceNode(fileName, "video"_s))
++            continue;
++        CString path = FileSystem::pathByAppendingComponent("/dev"_s, fileName).utf8();
++        int fd = open(path.data(), O_RDONLY | O_NONBLOCK | O_CLOEXEC);
++        if (fd < 0)
++            continue;
++        struct v4l2_capability cap { };
++        bool ok = !ioctl(fd, VIDIOC_QUERYCAP, &cap);
++        close(fd);
++        if (!ok)
++            continue;
++        uint32_t caps = (cap.capabilities & V4L2_CAP_DEVICE_CAPS) ? cap.device_caps : cap.capabilities;
++        if (!(caps & (V4L2_CAP_VIDEO_M2M | V4L2_CAP_VIDEO_M2M_MPLANE)))
++            continue;
++        decoders.emplace_back(std::string(reinterpret_cast<const char*>(cap.driver), strnlen(reinterpret_cast<const char*>(cap.driver), sizeof(cap.driver))),
++            std::string(reinterpret_cast<const char*>(cap.bus_info), strnlen(reinterpret_cast<const char*>(cap.bus_info), sizeof(cap.bus_info))));
++        args.appendList<CString>({ "--dev-bind-try", path, path });
++    }
++
++    if (decoders.empty())
++        return;
++
++    for (const String& fileName : nodes) {
++        if (!isDeviceNode(fileName, "media"_s))
++            continue;
++        CString path = FileSystem::pathByAppendingComponent("/dev"_s, fileName).utf8();
++        int fd = open(path.data(), O_RDONLY | O_NONBLOCK | O_CLOEXEC);
++        if (fd < 0)
++            continue;
++        struct media_device_info info { };
++        bool ok = !ioctl(fd, MEDIA_IOC_DEVICE_INFO, &info);
++        close(fd);
++        if (!ok)
++            continue;
++        std::string driver(info.driver, strnlen(info.driver, sizeof(info.driver)));
++        std::string busInfo(info.bus_info, strnlen(info.bus_info, sizeof(info.bus_info)));
++        for (const auto& decoder : decoders) {
++            if (decoder.first == driver && decoder.second == busInfo) {
++                args.appendList<CString>({ "--dev-bind-try", path, path });
++                break;
++            }
++        }
++    }
++}
++#endif // PLATFORM(CUTEFISH)
++
+ static void bindV4l(Vector<CString>& args)
+ {
++#if PLATFORM(CUTEFISH)
++    if (!g_getenv("CUTEFISH_V4L2_BIND_ALL")) {
++        bindV4lDecoders(args);
++        return;
++    }
++#endif
+     args.appendList({
+         "--dev-bind-try", "/dev/v4l", "/dev/v4l",
+     });
